@@ -1,0 +1,693 @@
+import gradio as gr
+import PyPDF2
+import io
+import json
+import re
+from typing import List, Dict, Any
+import google.generativeai as genai
+from gtts import gTTS
+import tempfile
+import os
+
+# API Configuration - Replace with your actual API keys
+GEMINI_API_KEY = "your-gemini-api-key-here"
+IBM_GRANITE_API_KEY = "your-ibm-granite-api-key-here"  # For future use if needed
+
+# Configure Gemini 2.5 Pro
+genai.configure(api_key=GEMINI_API_KEY)
+model = genai.GenerativeModel('gemini-2.5-pro')
+
+class StudyMate:
+    def __init__(self):
+        self.pdf_content = ""
+        self.pdf_filename = ""
+        self.current_notes = []
+        
+    def extract_pdf_text(self, pdf_file):
+        """Extract text from uploaded PDF file"""
+        try:
+            if pdf_file is None:
+                return "❌ Please upload a PDF file first.", ""
+            
+            # Get filename
+            self.pdf_filename = os.path.basename(pdf_file.name) if hasattr(pdf_file, 'name') else "uploaded_pdf.pdf"
+            
+            pdf_reader = PyPDF2.PdfReader(pdf_file)
+            text = ""
+            
+            for page_num, page in enumerate(pdf_reader.pages):
+                page_text = page.extract_text()
+                text += f"\n--- Page {page_num + 1} ---\n{page_text}\n"
+            
+            self.pdf_content = text.strip()
+            
+            # Return status and preview
+            word_count = len(self.pdf_content.split())
+            char_count = len(self.pdf_content)
+            page_count = len(pdf_reader.pages)
+            
+            status = f"✅ PDF '{self.pdf_filename}' processed successfully!\n📄 {page_count} pages | 📝 {word_count} words | 📊 {char_count} characters"
+            preview = self.pdf_content[:800] + "..." if len(self.pdf_content) > 800 else self.pdf_content
+            
+            return status, preview
+            
+        except Exception as e:
+            return f"❌ Error processing PDF: {str(e)}", ""
+    
+    def answer_question(self, question):
+        """Answer questions based on PDF content using Gemini 2.5 Pro"""
+        if not self.pdf_content:
+            return "❌ Please upload and process a PDF file first."
+        
+        if not question.strip():
+            return "❌ Please enter a question."
+        
+        try:
+            prompt = f"""You are an intelligent study assistant. Based on the PDF content provided, answer the student's question accurately and helpfully.
+
+PDF Content:
+{self.pdf_content}
+
+Student's Question: {question}
+
+Instructions:
+1. Provide a clear, comprehensive answer based ONLY on the information in the PDF
+2. If the answer isn't in the PDF, clearly state that
+3. Use specific references to the content when possible
+4. Make your answer educational and helpful for studying
+5. Keep it concise but thorough
+
+Answer:"""
+            
+            response = model.generate_content(prompt)
+            return response.text
+            
+        except Exception as e:
+            return f"❌ Error generating answer: {str(e)}"
+    
+    def summarize_content(self, summary_type):
+        """Generate different types of summaries using Gemini 2.5 Pro"""
+        if not self.pdf_content:
+            return "❌ Please upload and process a PDF file first."
+        
+        try:
+            prompts = {
+                "Brief Summary": f"""Create a concise summary (2-3 paragraphs) of the main points from this PDF content. Focus on the most important concepts and conclusions.
+
+Content: {self.pdf_content}
+
+Provide a brief but comprehensive summary:""",
+
+                "Key Points": f"""Extract and organize the key points from this PDF content into a clear bullet-point format. Include the most important concepts, facts, and conclusions.
+
+Content: {self.pdf_content}
+
+Key Points:""",
+
+                "Detailed Summary": f"""Create a comprehensive summary covering all important aspects of this PDF content. Include main topics, supporting details, examples, and conclusions. Organize it in a structured way.
+
+Content: {self.pdf_content}
+
+Detailed Summary:""",
+
+                "Study Guide": f"""Create a structured study guide from this PDF content with:
+- Main topics and subtopics
+- Important concepts and definitions  
+- Key facts and figures
+- Important relationships between concepts
+
+Content: {self.pdf_content}
+
+Study Guide:"""
+            }
+            
+            response = model.generate_content(prompts[summary_type])
+            return response.text
+            
+        except Exception as e:
+            return f"❌ Error generating summary: {str(e)}"
+    
+    def generate_quiz(self, difficulty, num_questions):
+        """Generate quiz questions from PDF content"""
+        if not self.pdf_content:
+            return "❌ Please upload and process a PDF file first."
+        
+        try:
+            difficulty_instructions = {
+                "Easy": "Focus on basic facts, definitions, and simple recall questions",
+                "Medium": "Include application questions and moderate analysis of concepts", 
+                "Hard": "Create complex analysis, synthesis, and evaluation questions"
+            }
+            
+            prompt = f"""Create {num_questions} {difficulty.lower()}-level multiple-choice questions based on this PDF content.
+
+Content: {self.pdf_content}
+
+Instructions:
+- {difficulty_instructions[difficulty]}
+- Each question should test understanding of the material
+- Provide 4 options (A, B, C, D) for each question
+- Make sure only one answer is clearly correct
+- Include the correct answer after each question
+
+Format each question as:
+Question 1: [Your question here]
+A) [Option A]
+B) [Option B] 
+C) [Option C]
+D) [Option D]
+Correct Answer: [A/B/C/D] - [Brief explanation]
+
+Questions:"""
+            
+            response = model.generate_content(prompt)
+            return response.text
+            
+        except Exception as e:
+            return f"❌ Error generating quiz: {str(e)}"
+    
+    def generate_flashcards(self, num_cards):
+        """Generate flashcards from PDF content"""
+        if not self.pdf_content:
+            return "❌ Please upload and process a PDF file first."
+        
+        try:
+            prompt = f"""Create {num_cards} educational flashcards based on this PDF content. Focus on key concepts, definitions, formulas, and important facts that students should memorize.
+
+Content: {self.pdf_content}
+
+Instructions:
+- Create cards that test essential knowledge
+- Keep questions/terms clear and answers concise
+- Include a mix of definitions, concepts, and facts
+- Make sure answers are specific and accurate
+
+Format each flashcard as:
+🔹 Card 1:
+Front: [Question, term, or concept]
+Back: [Answer, definition, or explanation]
+
+🔹 Card 2:
+Front: [Question, term, or concept]
+Back: [Answer, definition, or explanation]
+
+Flashcards:"""
+            
+            response = model.generate_content(prompt)
+            return response.text
+            
+        except Exception as e:
+            return f"❌ Error generating flashcards: {str(e)}"
+    
+    def take_notes(self, note_content, note_type):
+        """Add structured notes"""
+        if not note_content.strip():
+            return "❌ Please enter some content for your note.", self.display_notes()
+        
+        note = {
+            "type": note_type,
+            "content": note_content.strip(),
+            "id": len(self.current_notes) + 1,
+            "pdf_source": self.pdf_filename
+        }
+        
+        self.current_notes.append(note)
+        return f"✅ {note_type} note added successfully!", self.display_notes()
+    
+    def display_notes(self):
+        """Display all current notes in a formatted way"""
+        if not self.current_notes:
+            return "📝 No notes yet. Add some notes to get started!"
+        
+        notes_display = f"## 📚 Study Notes for '{self.pdf_filename}'\n\n"
+        
+        # Group notes by type
+        note_types = {}
+        for note in self.current_notes:
+            if note['type'] not in note_types:
+                note_types[note['type']] = []
+            note_types[note['type']].append(note)
+        
+        for note_type, notes in note_types.items():
+            notes_display += f"### {self.get_note_icon(note_type)} {note_type} Notes\n\n"
+            for note in notes:
+                notes_display += f"**Note #{note['id']}:**\n{note['content']}\n\n"
+            notes_display += "---\n\n"
+        
+        return notes_display
+    
+    def get_note_icon(self, note_type):
+        """Get emoji icon for note type"""
+        icons = {
+            "Summary": "📋",
+            "Key Point": "🎯", 
+            "Question": "❓",
+            "Important": "⚡",
+            "Remember": "🧠"
+        }
+        return icons.get(note_type, "📝")
+    
+    def clear_notes(self):
+        """Clear all notes"""
+        self.current_notes = []
+        return "✅ All notes cleared!", self.display_notes()
+    
+    def translate_text(self, text_to_translate, target_language):
+        """Translate text using Gemini 2.5 Pro"""
+        if not text_to_translate.strip():
+            return "❌ Please enter text to translate."
+        
+        try:
+            prompt = f"""Translate the following text accurately to {target_language}. Maintain the meaning and context.
+
+Text to translate: {text_to_translate}
+
+Target language: {target_language}
+
+Translation:"""
+            
+            response = model.generate_content(prompt)
+            return f"🌍 **Translation to {target_language}:**\n\n{response.text}"
+            
+        except Exception as e:
+            return f"❌ Error translating text: {str(e)}"
+    
+    def text_to_speech(self, text_content, language_code):
+        """Convert text to speech using gTTS"""
+        if not text_content.strip():
+            return None, "❌ Please enter text to convert to speech."
+        
+        try:
+            # Limit text length for TTS
+            if len(text_content) > 1000:
+                text_content = text_content[:1000] + "..."
+            
+            # Create TTS object
+            tts = gTTS(text=text_content, lang=language_code, slow=False)
+            
+            # Save to temporary file
+            with tempfile.NamedTemporaryFile(delete=False, suffix='.mp3') as tmp_file:
+                tts.save(tmp_file.name)
+                return tmp_file.name, "✅ Audio generated successfully!"
+                
+        except Exception as e:
+            return None, f"❌ Error generating audio: {str(e)}"
+
+# Initialize StudyMate
+study_mate = StudyMate()
+
+# Custom CSS for sleek, modern UI
+custom_css = """
+.gradio-container {
+    font-family: 'Inter', 'Segoe UI', sans-serif;
+    max-width: 1200px;
+    margin: 0 auto;
+}
+
+.main-header {
+    text-align: center;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    padding: 2.5rem;
+    border-radius: 15px;
+    margin-bottom: 2rem;
+    box-shadow: 0 10px 30px rgba(102, 126, 234, 0.3);
+}
+
+.main-header h1 {
+    font-size: 2.5rem;
+    margin-bottom: 0.5rem;
+    font-weight: 700;
+}
+
+.main-header p {
+    font-size: 1.1rem;
+    opacity: 0.9;
+}
+
+.upload-section {
+    background: #f8fafc;
+    padding: 1.5rem;
+    border-radius: 12px;
+    border: 2px dashed #cbd5e1;
+    margin-bottom: 2rem;
+}
+
+.feature-tab {
+    padding: 1rem;
+}
+
+.status-success {
+    color: #059669;
+    font-weight: 500;
+}
+
+.status-error {
+    color: #dc2626;
+    font-weight: 500;
+}
+
+/* Button styling */
+.gradio-button {
+    border-radius: 8px;
+    font-weight: 600;
+    transition: all 0.2s;
+}
+
+.gradio-button.primary {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    border: none;
+}
+
+.gradio-button.primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+}
+
+/* Tab styling */
+.tab-nav {
+    border-bottom: 2px solid #e2e8f0;
+    margin-bottom: 1rem;
+}
+
+.tab-nav button {
+    border-radius: 8px 8px 0 0;
+    font-weight: 500;
+}
+
+.tab-nav button[aria-selected="true"] {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+}
+"""
+
+# Create Gradio Interface
+with gr.Blocks(css=custom_css, title="Study Mate - AI-Powered PDF Study Assistant", theme=gr.themes.Soft()) as app:
+    
+    # Header
+    gr.Markdown("""
+    <div class="main-header">
+        <h1>📚 Study Mate</h1>
+        <p>Transform your PDFs into interactive study materials with AI</p>
+        <small>Powered by Gemini 2.5 Pro</small>
+    </div>
+    """)
+    
+    # PDF Upload Section
+    gr.Markdown("## 📄 Upload Your Study Material")
+    
+    with gr.Row():
+        with gr.Column(scale=2):
+            pdf_file = gr.File(
+                label="Choose PDF Document",
+                file_types=[".pdf"],
+                type="binary",
+                elem_classes="upload-section"
+            )
+            process_btn = gr.Button(
+                "🔄 Process PDF",
+                variant="primary",
+                size="lg"
+            )
+        
+        with gr.Column(scale=3):
+            process_status = gr.Textbox(
+                label="📊 Processing Status",
+                interactive=False,
+                lines=3,
+                elem_classes="status-display"
+            )
+            pdf_preview = gr.Textbox(
+                label="📖 Document Preview",
+                interactive=False,
+                lines=6,
+                elem_classes="preview-display"
+            )
+    
+    # Main Features Tabs
+    gr.Markdown("## 🚀 Study Features")
+    
+    with gr.Tabs():
+        
+        # Q&A Tab
+        with gr.TabItem("❓ Ask Questions", elem_classes="feature-tab"):
+            gr.Markdown("### Ask questions about your PDF content")
+            
+            with gr.Row():
+                with gr.Column(scale=1):
+                    question_input = gr.Textbox(
+                        label="Your Question",
+                        placeholder="e.g., What are the main concepts discussed in chapter 2?",
+                        lines=3
+                    )
+                    ask_btn = gr.Button("🔍 Get Answer", variant="primary", size="lg")
+                
+                with gr.Column(scale=2):
+                    answer_output = gr.Textbox(
+                        label="📝 AI Answer",
+                        interactive=False,
+                        lines=10,
+                        elem_classes="answer-display"
+                    )
+        
+        # Summarization Tab
+        with gr.TabItem("📋 Summaries", elem_classes="feature-tab"):
+            gr.Markdown("### Generate different types of summaries")
+            
+            with gr.Row():
+                with gr.Column(scale=1):
+                    summary_type = gr.Dropdown(
+                        choices=["Brief Summary", "Key Points", "Detailed Summary", "Study Guide"],
+                        value="Brief Summary",
+                        label="Summary Type"
+                    )
+                    summarize_btn = gr.Button("📋 Generate Summary", variant="primary", size="lg")
+                
+                with gr.Column(scale=2):
+                    summary_output = gr.Textbox(
+                        label="📄 Generated Summary",
+                        interactive=False,
+                        lines=12,
+                        elem_classes="summary-display"
+                    )
+        
+        # Quiz Tab
+        with gr.TabItem("🧠 Practice Quiz", elem_classes="feature-tab"):
+            gr.Markdown("### Test your knowledge with AI-generated quizzes")
+            
+            with gr.Row():
+                with gr.Column(scale=1):
+                    with gr.Row():
+                        quiz_difficulty = gr.Dropdown(
+                            choices=["Easy", "Medium", "Hard"],
+                            value="Medium",
+                            label="Difficulty Level"
+                        )
+                        num_questions = gr.Slider(
+                            minimum=3,
+                            maximum=15,
+                            value=5,
+                            step=1,
+                            label="Number of Questions"
+                        )
+                    generate_quiz_btn = gr.Button("🎯 Generate Quiz", variant="primary", size="lg")
+                
+                with gr.Column(scale=2):
+                    quiz_output = gr.Textbox(
+                        label="📝 Practice Quiz",
+                        interactive=False,
+                        lines=15,
+                        elem_classes="quiz-display"
+                    )
+        
+        # Flashcards Tab
+        with gr.TabItem("🃏 Flashcards", elem_classes="feature-tab"):
+            gr.Markdown("### Create flashcards for active recall")
+            
+            with gr.Row():
+                with gr.Column(scale=1):
+                    num_flashcards = gr.Slider(
+                        minimum=5,
+                        maximum=25,
+                        value=10,
+                        step=1,
+                        label="Number of Flashcards"
+                    )
+                    generate_flashcards_btn = gr.Button("💡 Create Flashcards", variant="primary", size="lg")
+                
+                with gr.Column(scale=2):
+                    flashcards_output = gr.Textbox(
+                        label="🎴 Study Flashcards",
+                        interactive=False,
+                        lines=15,
+                        elem_classes="flashcards-display"
+                    )
+        
+        # Notes Tab
+        with gr.TabItem("📝 Study Notes", elem_classes="feature-tab"):
+            gr.Markdown("### Take and organize your study notes")
+            
+            with gr.Row():
+                with gr.Column(scale=1):
+                    note_type = gr.Dropdown(
+                        choices=["Summary", "Key Point", "Question", "Important", "Remember"],
+                        value="Key Point",
+                        label="Note Type"
+                    )
+                    note_content = gr.Textbox(
+                        label="Note Content",
+                        placeholder="Enter your note here...",
+                        lines=4
+                    )
+                    with gr.Row():
+                        add_note_btn = gr.Button("➕ Add Note", variant="primary")
+                        clear_notes_btn = gr.Button("🗑️ Clear All", variant="secondary")
+                    
+                    note_status = gr.Textbox(
+                        label="Status",
+                        interactive=False,
+                        lines=1
+                    )
+                
+                with gr.Column(scale=2):
+                    notes_display = gr.Markdown(
+                        value="📝 No notes yet. Add some notes to get started!",
+                        elem_classes="notes-display"
+                    )
+        
+        # Translation & TTS Tab
+        with gr.TabItem("🌐 Translation & Audio", elem_classes="feature-tab"):
+            
+            with gr.Row():
+                # Translation Section
+                with gr.Column():
+                    gr.Markdown("### 🌍 Translation")
+                    translate_input = gr.Textbox(
+                        label="Text to Translate",
+                        placeholder="Enter text or paste from PDF...",
+                        lines=4
+                    )
+                    target_language = gr.Dropdown(
+                        choices=["Spanish", "French", "German", "Italian", "Portuguese", 
+                                "Chinese (Simplified)", "Japanese", "Korean", "Hindi", 
+                                "Arabic", "Russian", "Dutch"],
+                        value="Spanish",
+                        label="Target Language"
+                    )
+                    translate_btn = gr.Button("🔄 Translate", variant="primary", size="lg")
+                    translation_output = gr.Textbox(
+                        label="Translation Result",
+                        interactive=False,
+                        lines=6
+                    )
+                
+                # Text-to-Speech Section
+                with gr.Column():
+                    gr.Markdown("### 🔊 Text-to-Speech")
+                    tts_input = gr.Textbox(
+                        label="Text for Audio",
+                        placeholder="Enter text to convert to speech...",
+                        lines=4
+                    )
+                    tts_language = gr.Dropdown(
+                        choices=[
+                            ("English", "en"),
+                            ("Spanish", "es"),
+                            ("French", "fr"),
+                            ("German", "de"),
+                            ("Italian", "it"),
+                            ("Portuguese", "pt"),
+                            ("Chinese", "zh"),
+                            ("Japanese", "ja"),
+                            ("Korean", "ko"),
+                            ("Hindi", "hi"),
+                            ("Arabic", "ar"),
+                            ("Russian", "ru")
+                        ],
+                        value="en",
+                        label="Audio Language"
+                    )
+                    tts_btn = gr.Button("🎵 Generate Audio", variant="primary", size="lg")
+                    audio_output = gr.Audio(label="Generated Audio")
+                    tts_status = gr.Textbox(
+                        label="Status",
+                        interactive=False,
+                        lines=1
+                    )
+    
+    # Footer
+    gr.Markdown("""
+    <div style="text-align: center; margin-top: 2rem; padding: 1rem; background: #f1f5f9; border-radius: 10px;">
+        <small>📚 Study Mate - Making learning interactive and effective with AI</small>
+    </div>
+    """)
+    
+    # Event Handlers
+    process_btn.click(
+        study_mate.extract_pdf_text,
+        inputs=[pdf_file],
+        outputs=[process_status, pdf_preview]
+    )
+    
+    ask_btn.click(
+        study_mate.answer_question,
+        inputs=[question_input],
+        outputs=[answer_output]
+    )
+    
+    summarize_btn.click(
+        study_mate.summarize_content,
+        inputs=[summary_type],
+        outputs=[summary_output]
+    )
+    
+    generate_quiz_btn.click(
+        study_mate.generate_quiz,
+        inputs=[quiz_difficulty, num_questions],
+        outputs=[quiz_output]
+    )
+    
+    generate_flashcards_btn.click(
+        study_mate.generate_flashcards,
+        inputs=[num_flashcards],
+        outputs=[flashcards_output]
+    )
+    
+    add_note_btn.click(
+        study_mate.take_notes,
+        inputs=[note_content, note_type],
+        outputs=[note_status, notes_display]
+    )
+    
+    clear_notes_btn.click(
+        study_mate.clear_notes,
+        inputs=[],
+        outputs=[note_status, notes_display]
+    )
+    
+    translate_btn.click(
+        study_mate.translate_text,
+        inputs=[translate_input, target_language],
+        outputs=[translation_output]
+    )
+    
+    tts_btn.click(
+        study_mate.text_to_speech,
+        inputs=[tts_input, tts_language],
+        outputs=[audio_output, tts_status]
+    )
+
+# Launch the app
+if __name__ == "__main__":
+    print("🚀 Launching Study Mate...")
+    print("📚 AI-Powered PDF Study Assistant")
+    print("🔗 The app will be available at: http://localhost:7860")
+    
+    app.launch(
+        server_name="0.0.0.0",
+        server_port=7860,
+        share=True,
+        show_error=True,
+        favicon_path=None,
+        app_kwargs={"docs_url": None, "redoc_url": None}
+    )
